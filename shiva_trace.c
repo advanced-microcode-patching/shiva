@@ -167,45 +167,45 @@ bool
 shiva_trace_write(struct shiva_ctx *ctx, pid_t pid, void *dst,
     const void *src, size_t len, shiva_error_t *error)
 {
-    uint8_t *s = (uint8_t *)src;
-    uint8_t *d = (uint8_t *)dst;
-    uint64_t addr = (uint64_t)dst;
-    uint64_t end = addr + len;
-    uint64_t page;
-    int ret, o_prot;
-    size_t chunk;
+	uint8_t *s = (uint8_t *)src;
+	uint8_t *d = (uint8_t *)dst;
+	uint64_t addr = (uint64_t)dst;
+	uint64_t end = addr + len;
+	uint64_t page;
+	int ret, o_prot;
+	size_t chunk;
 
-    if (len == 0)
-        return true;
+	if (len == 0)
+		return true;
 
-    for (page = ELF_PAGESTART(addr); page < end; page += PAGE_SIZE) {
-        uint64_t page_end = page + PAGE_SIZE;
-        uint64_t chunk_start = addr > page ? addr : page;
-        uint64_t chunk_end   = end < page_end ? end : page_end;
+	for (page = ELF_PAGESTART(addr); page < end; page += PAGE_SIZE) {
+		uint64_t page_end = page + PAGE_SIZE;
+		uint64_t chunk_start = addr > page ? addr : page;
+		uint64_t chunk_end   = end < page_end ? end : page_end;
 
-        chunk = chunk_end - chunk_start;
+		chunk = chunk_end - chunk_start;
 
-        if (shiva_maps_prot_by_addr(ctx, page, &o_prot) == false) {
-            shiva_error_set(error, "shiva_trace_write pid(%d) at %#lx failed: "
-                "cannot find memory protection\n", pid, page);
-            return false;
-        }
+		if (shiva_maps_prot_by_addr(ctx, page, &o_prot) == false) {
+			shiva_error_set(error, "shiva_trace_write pid(%d) at %#lx failed: "
+			    "cannot find memory protection\n", pid, page);
+			return false;
+		}
 
-        ret = mprotect((void *)page, PAGE_SIZE, o_prot | PROT_WRITE);
-        if (ret < 0) {
-            shiva_error_set(error, "poke pid (%d) at %#lx failed: "
-                "mprotect failure: %s\n", pid, page, strerror(errno));
-            return false;
-        }
+		ret = mprotect((void *)page, PAGE_SIZE, o_prot | PROT_WRITE);
+		if (ret < 0) {
+			shiva_error_set(error, "poke pid (%d) at %#lx failed: "
+			    "mprotect failure: %s\n", pid, page, strerror(errno));
+			return false;
+		}
 
-        memcpy((void *)chunk_start, s + (chunk_start - addr), chunk);
+		memcpy((void *)chunk_start, s + (chunk_start - addr), chunk);
 
-        ret = mprotect((void *)page, PAGE_SIZE, o_prot);
-        if (ret < 0) {
-            shiva_error_set(error, "shiva_trace_write pid(%d) at %#lx failed: "
-                "mprotect failure: %s\n", pid, page, strerror(errno));
-            return false;
-        }
+		ret = mprotect((void *)page, PAGE_SIZE, o_prot);
+		if (ret < 0) {
+			shiva_error_set(error, "shiva_trace_write pid(%d) at %#lx failed: "
+			    "mprotect failure: %s\n", pid, page, strerror(errno));
+			return false;
+		}
     }
     return true;
 }
