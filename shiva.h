@@ -200,8 +200,8 @@ typedef enum shiva_branch_type {
 #define SHIVA_BRANCH_F_DST_SYMINFO	(1UL << 2) /* symbol info of the dest function is present  */
 #define SHIVA_BRANCH_F_INDIRECT		(1UL << 3) /* Indirect jmp or call (i.e. func pointer) */
 #define SHIVA_BRANCH_F_UNCONDITIONAL	(1UL << 4) /* An unconditional jump (i.e. jmp or b) */
-#define SHIVA_BRANCH_F_IMMEDIATE        (1UL << 5) /* Immediate branch offset encoding */
-#define SHIVA_BRANCH_F_SHORT            (1UL << 6) /* Short branch encoding, i.e. x86_64 shortjump */
+#define SHIVA_BRANCH_F_IMMEDIATE	(1UL << 5) /* Immediate branch offset encoding */
+#define SHIVA_BRANCH_F_SHORT		(1UL << 6) /* Short branch encoding, i.e. x86_64 shortjump */
 
 struct shiva_branch_site {
 	/* Original instruction */
@@ -711,28 +711,73 @@ bool shiva_proc_duplicate_image(shiva_ctx_t *ctx);
  * original function and return. This macro allows you to do this,
  * see modules/shakti_runtime.c
  */
+
 #if defined(__x86_64__)
 #define SHIVA_TRACE_CALL_ORIGINAL(bp) { \
-	do {\
-		void * (*o_func)(void *, void *, void *, void *, \
-				 void *, void *, void *);	\
-		o_func = (void *)bp->o_target;				\
-		return o_func((void *)ctx_global->regs.regset_x86_64.rdi,	\
-		       (void *)ctx_global->regs.regset_x86_64.rsi,	\
-		       (void *)ctx_global->regs.regset_x86_64.rdx,	\
-		       (void *)ctx_global->regs.regset_x86_64.rcx,	\
-		       (void *)ctx_global->regs.regset_x86_64.r8,	\
-		       (void *)ctx_global->regs.regset_x86_64.r9,	\
-		       (void *)ctx_global->regs.regset_x86_64.r10);	\
-	} while(0); \
+    do {\
+        void * (*o_func)(void *, void *, void *, void *, \
+                 void *, void *, void *);	\
+        o_func = (void *)bp->o_target;				\
+        return o_func((void *)ctx_global->regs.regset_x86_64.rdi,	\
+               (void *)ctx_global->regs.regset_x86_64.rsi,	\
+               (void *)ctx_global->regs.regset_x86_64.rdx,	\
+               (void *)ctx_global->regs.regset_x86_64.rcx,	\
+               (void *)ctx_global->regs.regset_x86_64.r8,	\
+               (void *)ctx_global->regs.regset_x86_64.r9,	\
+               (void *)ctx_global->regs.regset_x86_64.r10);	\
+    } while(0); \
 }
+
+/*
+ * This version of the macro doesn't have the return
+ * statement. It simply calls o_func, without the return o_func
+ * like in the original macro above. Sometimes we need this
+ * because we want to use a longjmp to get back to our original
+ * target.
+ */
+#define SHIVA_TRACE_CALL_ORIGINAL_NO_RETURN(bp) { \
+    do {\
+        void * (*o_func)(void *, void *, void *, void *, \
+                 void *, void *, void *);	\
+        o_func = (void *)bp->o_target;				\
+        o_func((void *)ctx_global->regs.regset_x86_64.rdi,	\
+               (void *)ctx_global->regs.regset_x86_64.rsi,	\
+               (void *)ctx_global->regs.regset_x86_64.rdx,	\
+               (void *)ctx_global->regs.regset_x86_64.rcx,	\
+               (void *)ctx_global->regs.regset_x86_64.r8,	\
+               (void *)ctx_global->regs.regset_x86_64.r9,	\
+               (void *)ctx_global->regs.regset_x86_64.r10);	\
+    } while(0); \
+}
+#define SHIVA_TRACE_CALL_ORIGINAL_ARGS_NO_RETURN(bp, a1, a2, a3, a4, a5, a6, a7, retval) { \
+    do { \
+        void *(*o_func)(void *, void *, void *, void *, \
+                void *, void *, void *); \
+        o_func = (void *)(bp)->o_target; \
+        (retval) = o_func((void *)(a1), (void *)(a2), (void *)(a3), \
+                  (void *)(a4), (void *)(a5), (void *)(a6), \
+                  (void *)(a7)); \
+    } while(0); \
+}
+
+#define SHIVA_TRACE_CALL_ORIGINAL_ARGS(bp, a1, a2, a3, a4, a5, a6, a7) { \
+    do { \
+        void *(*o_func)(void *, void *, void *, void *, \
+                void *, void *, void *); \
+        o_func = (void *)(bp)->o_target; \
+        return o_func((void *)(a1), (void *)(a2), (void *)(a3), \
+                  (void *)(a4), (void *)(a5), (void *)(a6), \
+                  (void *)(a7)); \
+    } while(0); \
+}
+
 #elif defined(__aarch64__)
 #define SHIVA_TRACE_CALL_ORIGINAL(bp) { \
-	do {\
-		void * (*o_func)(void *, void *, void *, void *, \
-		    void *, void *, void *);	\
-		o_func = (void *)bp->o_target; \
-	} while(0); \
+    do {\
+	void * (*o_func)(void *, void *, void *, void *, \
+	    void *, void *, void *);	\
+	o_func = (void *)bp->o_target; \
+    } while(0); \
 }
 #endif
 
@@ -752,24 +797,34 @@ typedef enum shiva_trace_bp_type {
  * NOTE: Can ONLY be used from within a module callback/handler
  */
 #define SHIVA_TRACE_BP_STRUCT(bp, handler) { \
-	do {\
-		void *__ret = __builtin_return_address(0); \
-		struct shiva_addr_struct *addr;			\
-		TAILQ_FOREACH(bp, &handler->bp_tqlist, _linkage)  { \
-			if (bp->bp_type == SHIVA_TRACE_BP_TRAMPOLINE) \
-				break;	\
-			if (bp->bp_type == SHIVA_TRACE_BP_PLTGOT) { \
-				TAILQ_FOREACH(addr, &bp->retaddr_list, _linkage) { \
-					if (addr->addr == __ret)	\
-						break;	\
-				}	\
-			}	\
-			if ((void *)bp->callsite_retaddr == __ret)	\
-				break;	\
-		} \
-	} while(0); \
+    do { \
+        void *__ret = __builtin_return_address(0); \
+        struct shiva_addr_struct *addr; \
+        int found = 0; \
+        TAILQ_FOREACH(bp, &handler->bp_tqlist, _linkage) { \
+            if (bp->bp_type == SHIVA_TRACE_BP_TRAMPOLINE) { \
+                found = 1; \
+                break; \
+            } \
+            if (bp->bp_type == SHIVA_TRACE_BP_PLTGOT) { \
+                TAILQ_FOREACH(addr, &bp->retaddr_list, _linkage) { \
+                    if ((void *)addr->addr == __ret) { \
+                        found = 1; \
+                        break; \
+                    } \
+                } \
+                if (found) \
+                    break; \
+            } \
+            if ((void *)bp->callsite_retaddr == __ret) { \
+                found = 1; \
+                break; \
+            } \
+        } \
+        if (!found) \
+            bp = NULL; \
+    } while (0); \
 }
-
 /*
  * A necessary longjmp from a trap handler back to the
  * instruction that was trapped on. We must reset the
@@ -806,6 +861,18 @@ typedef enum shiva_trace_bp_type {
 				"or %rdx, 0x100\n\t"	\
 				"push %rdx\n\t"	\
 				"popfq");
+/*
+ * We generally use these macros from a Shiva trace handler, and
+ * when we backup RBP it's generally after the handlers prologue
+ * has modified rbp. So instead of doing mov %rbp, %0, which would
+ * get the new handlers rbp, we want the old one at (%%rbp) on
+ * saved on the stack.
+ */
+#define SHIVA_TRACE_SAVE_RBP(var) \
+	__asm__ __volatile__("mov (%%rbp), %0" : "=r"(var))
+
+#define SHIVA_TRACE_RESTORE_RBP(var) \
+	 __asm__ __volatile__("mov %0, (%%rbp)" : : "r"(var))
 
 #endif
 
