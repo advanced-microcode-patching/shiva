@@ -98,16 +98,19 @@ shiva_tf_splice_function(struct shiva_module *linker, struct shiva_transform *tr
 	*(uint32_t *)&transform->ptr[transform->new_len - 8] = AARCH64_NOP;
 #elif __x86_64__
 	if (*(uint32_t *)&transform->ptr[0] == X86_64_ENDBR64) {
+		shiva_debug("Setting nops\n");
 		transform->ptr[0] = X86_64_NOP;
 		transform->ptr[1] = X86_64_NOP;
 		transform->ptr[2] = X86_64_NOP;
 		transform->ptr[3] = X86_64_NOP;
 	}
 	if (*(uint16_t *)&transform->ptr[transform->new_len - 2] == X86_64_UD2) {
+		shiva_debug("Setting NOPS over ud2\n");
 		transform->ptr[transform->new_len - 2] = X86_64_NOP;
 		transform->ptr[transform->new_len - 1] = X86_64_NOP;
 	}
 #endif
+	shiva_debug("memcpy(%lx, %lx, %d) \n", dest + transform->offset, transform->ptr, copy_len);
 	memcpy(dest + transform->offset, transform->ptr, copy_len);
 
 	/*
@@ -234,6 +237,7 @@ shiva_tf_relink_xref_x86_64(struct shiva_module *linker, struct shiva_transform 
 	uint8_t *rel_unit;
 	uint64_t rel_addr, insn_offset;
 	uint32_t rel_val;
+	uint8_t disp_off = xref->disp_offset;
 
 	assert(xref->rip_rel_site >= transform->target_symbol.value &&
 	    xref->rip_rel_site < transform->target_symbol.value + transform->target_symbol.size);
@@ -244,6 +248,23 @@ shiva_tf_relink_xref_x86_64(struct shiva_module *linker, struct shiva_transform 
 	rel_val = xref->target_vaddr + linker->target_base - rel_addr - xref->insn_len;
 	rel_unit = (uint8_t *)rel_addr;
 
+	if (disp_off == 0) {
+		shiva_debug("disp_off == 0, is insn-detail on?\n");
+		return false;
+	}
+
+	if (disp_off + sizeof(uint32_t) > xref->insn_len) {
+		shiva_debug("disp_off %#lx is greater than insn_len: %#lx\n",
+		    disp_off, xref->insn_len);
+		return false;
+	}
+	
+	*(uint32_t *)&rel_unit[disp_off] = rel_val;
+
+	return true;
+
+#if 0
+	BEFORE CAPSTONE INSTRUCTION DETAIL WAS TURNED ON:
 	/*
 	 * NOTE: All IP relative LEA's are 7 bytes.
 	 * Some IP relative mov's can be 7 bytes or 6
@@ -276,6 +297,7 @@ shiva_tf_relink_xref_x86_64(struct shiva_module *linker, struct shiva_transform 
 		break;
 	}
 	return true;
+#endif
 
 }
 #elif __aarch64__
@@ -804,6 +826,7 @@ shiva_tf_relink_new_func(struct shiva_module *linker,
 		if ((xref->rip_rel_site < transform->target_symbol.value + transform->offset) ||
 		    (xref->rip_rel_site >= transform->target_symbol.value + transform->offset + transform->old_len)) {
 #endif
+			shiva_debug("Relinking XREF site %#lx\n", xref->rip_rel_site);
 			res = shiva_tf_relink_xref(linker, transform, xref);
 			if (res == false) {
 				fprintf(stderr,
@@ -839,7 +862,7 @@ shiva_tf_process_transforms(struct shiva_module *linker, uint8_t *dst,
 		case SHIVA_TRANSFORM_SPLICE_FUNCTION:
 		case SHIVA_TRANSFORM_SPLICE_FUNCTION_REPLACE_SRCLINE:
 		case SHIVA_TRANSFORM_SPLICE_FUNCTION_PREPEND_SRCLINE:
-			shiva_debug("Calling shiva_tf_splice_function\n");
+			shiva_debug("Calling shiva_tf_splice_function (flags: %#lx)\n", transform->flags);
 			shiva_debug("Transform offset: %#lx (%zu)\n", transform->offset,
 			    transform->offset);
 			if (transform->flags & SHIVA_TRANSFORM_F_EXTEND) {
@@ -860,6 +883,7 @@ shiva_tf_process_transforms(struct shiva_module *linker, uint8_t *dst,
 				}
 				break;
 			} else if (transform->flags & SHIVA_TRANSFORM_F_REPLACE) {
+				shiva_debug("Attempting to splice in replacement\n");
 				res = shiva_tf_splice_function(linker, transform, dst);
 				if (res == true) {
 					shiva_debug("SHIVA_TRANSFORM_F_REPLACE\n");

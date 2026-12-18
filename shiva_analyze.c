@@ -219,7 +219,7 @@ shiva_analyze_branches_aarch64(struct shiva_ctx *ctx, struct elf_section text, b
 static bool
 shiva_analyze_xrefs_x86_64(struct shiva_ctx *ctx, struct elf_section text)
 {
-	cs_x86 *x86 = &ctx->disas.insn->detail->x86;
+	cs_x86 *x86;
 	struct elf_symbol tmp_sym, deref_symbol;
 	struct elf_symbol *src_func = NULL;
 	struct elf_symbol symbol;
@@ -237,6 +237,100 @@ shiva_analyze_xrefs_x86_64(struct shiva_ctx *ctx, struct elf_section text)
 	xref->type = SHIVA_XREF_TYPE_UNKNOWN;
 
 	uint64_t current_vaddr = ctx->disas.base + ctx->disas.c;
+	cs_insn *insn = ctx->disas.insn;
+	assert(insn->detail != NULL);
+	x86 = &insn->detail->x86;
+
+	xref->disp_offset = insn->detail->x86.encoding.disp_offset;
+
+	switch(insn->id) {
+	case X86_INS_MOV:
+		shiva_debug("X86_INSN_MOV: %#lx\n", current_vaddr);
+		for (i = 0; i < x86->op_count; i++) {
+			cs_x86_op *op = &x86->operands[i];
+
+			if (op->type != X86_OP_MEM ||
+			    op->mem.base != X86_REG_RIP ||
+			    op->mem.index != X86_REG_INVALID)
+				continue;
+			if ((op->access & CS_AC_WRITE) && !(op->access & CS_AC_READ)) {
+				/*
+				 * If it's a write operation mark it as store.
+				 */
+				xref->type = SHIVA_XREF_TYPE_IP_RELATIVE_MOV_STR;
+			} else if (!(op->access & CS_AC_WRITE) && (op->access & CS_AC_READ)) {
+				/*
+				 * If it's a read operation mark it as load.
+				 */
+				xref->type = SHIVA_XREF_TYPE_IP_RELATIVE_MOV_LDR;
+			} else {
+				continue;	
+			}
+			xref->rip_rel_site = current_vaddr;
+			xref->rip_rel_disp = op->mem.disp;
+			xref->addr_size = op->size;
+
+			found_insn = true;
+			break;
+		}
+		break;
+	case X86_INS_MOVAPS:
+	case X86_INS_MOVAPD:
+	case X86_INS_MOVUPS:
+	case X86_INS_MOVUPD:
+		for (i = 0; i < x86->op_count; i++) {
+			cs_x86_op *op = &x86->operands[i];
+
+			if (op->type != X86_OP_MEM ||
+			    op->mem.base != X86_REG_RIP)
+				continue;
+			if ((op->access & CS_AC_WRITE) && !(op->access & CS_AC_READ)) {
+				/*
+				 * If it's a write operation mark it as store.
+				 */
+				xref->type = SHIVA_XREF_TYPE_IP_RELATIVE_MOVAPS_STR;
+			} else if (!(op->access & CS_AC_WRITE) && (op->access & CS_AC_READ)) {
+				/*
+				 * If it's a read operation mark it as load.
+				 */
+				xref->type = SHIVA_XREF_TYPE_IP_RELATIVE_MOVAPS_LDR;
+			} else {
+				continue;
+			}
+			xref->rip_rel_site = current_vaddr;
+			xref->rip_rel_disp = op->mem.disp;
+			xref->addr_size = op->size;
+			found_insn = true;
+			break;
+		}
+		break;
+	
+	case X86_INS_LEA:
+		for (i = 0; i < x86->op_count; i++) {
+			cs_x86_op *op = &x86->operands[i];
+
+			if (op->type != X86_OP_MEM ||
+			    op->mem.base != X86_REG_RIP)
+				continue;
+
+			xref->type = SHIVA_XREF_TYPE_IP_RELATIVE_LEA;
+			xref->rip_rel_site = current_vaddr;
+			xref->rip_rel_disp = op->mem.disp;
+			xref->addr_size = 8;
+			found_insn = true;
+
+			xref->target_vaddr = xref->rip_rel_site + xref->rip_rel_disp + insn->size;
+			if (is_a_jumptable(ctx, xref->target_vaddr, &xref->jumptable_count))
+				xref->flags |= SHIVA_XREF_F_TO_JUMPTABLE;
+			break;
+		}
+		break;
+	default:
+		break;
+	}
+
+#if 0
+	BEFORE INSTRUCTION DETAIL WORKED IN CAPSTONE
 	/*
 	 * TODO: Figure out why the cs_option for detail
 	 * doesn't work. It crashes cs_disasm_iter() due to
@@ -244,7 +338,6 @@ shiva_analyze_xrefs_x86_64(struct shiva_ctx *ctx, struct elf_section text)
 	 * we parse the instructions the less elegant way
 	 * by parsing the mnemonic and operator strings.
 	 */
-
 	if (strcmp(ctx->disas.insn->mnemonic, "mov") == 0) {
 
 		cs_insn *insn = ctx->disas.insn;
@@ -259,6 +352,7 @@ shiva_analyze_xrefs_x86_64(struct shiva_ctx *ctx, struct elf_section text)
 
 		shiva_debug("op1: %s\n", op1);
 		shiva_debug("op2: %s\n", op2);
+
 		/*
 		 * NOTE: We start at &op1[1] (Instead of just op1) to move past
 		 * the 'q' or the 'd', as this operand could be "qword ptr"
@@ -408,9 +502,13 @@ shiva_analyze_xrefs_x86_64(struct shiva_ctx *ctx, struct elf_section text)
 			xref->flags |= SHIVA_XREF_F_TO_JUMPTABLE;
 		}
 	}
+#endif
 
-	if (found_insn == false)
+	if (found_insn == false) {
+		shiva_debug("found_insn == false\n");
 		return true;
+	}
+
 	xref->target_vaddr = xref->rip_rel_site + xref->rip_rel_disp + ctx->disas.insn->size;
 	shiva_debug("Searching for symbol associated with address: %#lx\n", xref->target_vaddr);
 
@@ -438,7 +536,6 @@ shiva_analyze_xrefs_x86_64(struct shiva_ctx *ctx, struct elf_section text)
 	 */
 	if (elf_symbol_by_value_lookup(&ctx->elfobj, xref->target_vaddr,
 	    &symbol) == true) {
-		shiva_debug("Target xref symbol '%s'\n", symbol.name);
 		found_symbol = true;
 	}
 	if (found_symbol == false) {
@@ -880,6 +977,10 @@ shiva_analyze_control_flow(struct shiva_ctx *ctx)
 	if (cs_open(target_arch, mode,
 	    &ctx->disas.handle) != CS_ERR_OK) {
 		fprintf(stderr, "cs_open failed\n");
+		return false;
+	}
+	if (cs_option(ctx->disas.handle, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK) {
+		fprintf(stderr, "cs_option() failed\n");
 		return false;
 	}
 	ctx->disas.insn = cs_malloc(ctx->disas.handle);

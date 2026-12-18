@@ -289,6 +289,7 @@ struct shiva_xref_site {
 	size_t insn_len;
 	uint32_t addr_size;	/* width of address being written/read */
 	size_t jumptable_count; /* only relevant if it's an xref to a jumptable */
+	uint8_t disp_offset; /* set to insn->detail->x86.encoding.disp_offset */
 #endif
 	uint32_t reloc_type;
 	uint64_t target_vaddr; /* addr that is being xref'd. add to base_vaddr at runtime */
